@@ -1,0 +1,100 @@
+const API = "https://api.telegram.org";
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/health") return json({ ok: true, service: "studium-support-bot" });
+    if (url.pathname !== "/telegram/webhook" || request.method !== "POST") return new Response("Not found", { status: 404 });
+
+    const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
+    if (!env.TELEGRAM_WEBHOOK_SECRET || secret !== env.TELEGRAM_WEBHOOK_SECRET) return new Response("Unauthorized", { status: 401 });
+
+    let update;
+    try { update = await request.json(); } catch { return new Response("Invalid JSON", { status: 400 }); }
+    try { if (update.message) await handleMessage(update.message, env); }
+    catch (error) { console.error("Update handling failed:", error?.stack || error); }
+    return json({ ok: true });
+  }
+};
+
+async function handleMessage(m, env) {
+  if (!m.chat?.id || !m.from) return;
+  if (String(m.chat.id) === String(env.ADMIN_CHAT_ID)) return handleAdmin(m, env);
+  return handleUser(m, env);
+}
+
+async function handleUser(m, env) {
+  const u = m.from;
+  await env.DB.prepare(`INSERT INTO users (telegram_user_id, username, first_name, last_name, updated_at)
+    VALUES (?, ?, ?, ?, datetime('now'))
+    ON CONFLICT(telegram_user_id) DO UPDATE SET username=excluded.username,
+    first_name=excluded.first_name, last_name=excluded.last_name, updated_at=datetime('now')`)
+    .bind(u.id, u.username || null, u.first_name || null, u.last_name || null).run();
+
+  if (m.text === "/start") {
+    return send(env, m.chat.id, "Здравствуйте! Это служба обратной связи STUDIUM.\n\nОтправьте описание проблемы, скриншот, фото, видео или документ. Мы получим обращение и ответим вам здесь.");
+  }
+
+  const conv = await openConversation(env, u.id);
+  const type = contentType(m);
+  await env.DB.prepare(`INSERT INTO messages (conversation_id, sender_type, telegram_message_id, content_type, text_content, file_id)
+    VALUES (?, 'user', ?, ?, ?, ?)`)
+    .bind(conv.id, m.message_id, type, m.text || m.caption || null, fileId(m)).run();
+
+  const name = [u.first_name, u.last_name].filter(Boolean).join(" ") || "Без имени";
+  const caption = ["🆕 Новое обращение STUDIUM", "Обращение #" + conv.id,
+    "От: " + name + (u.username ? " (@" + u.username + ")" : ""),
+    "Telegram ID: " + u.id, "Тип: " + type, m.text || m.caption || ""].filter(Boolean).join("\n");
+
+  const notice = await send(env, env.ADMIN_CHAT_ID, caption);
+  await route(env, notice.message_id, u.id, conv.id, m.message_id);
+  const forwarded = await telegram(env, "forwardMessage", { chat_id: env.ADMIN_CHAT_ID, from_chat_id: m.chat.id, message_id: m.message_id });
+  await route(env, forwarded.message_id, u.id, conv.id, m.message_id);
+  await send(env, m.chat.id, "✅ Ваше обращение #" + conv.id + " отправлено. Мы ответим вам здесь.");
+}
+
+async function handleAdmin(m, env) {
+  if (m.text === "/start" && !m.reply_to_message) {
+    return send(env, m.chat.id, "Панель администратора STUDIUM Support готова. Чтобы ответить пользователю, используйте Reply на уведомлении или пересланном сообщении.");
+  }
+  if (!m.reply_to_message) return;
+  const r = await env.DB.prepare("SELECT user_id, conversation_id FROM message_routes WHERE admin_chat_id=? AND admin_message_id=?")
+    .bind(String(m.chat.id), m.reply_to_message.message_id).first();
+  if (!r) return send(env, m.chat.id, "Не нашёл адресата. Ответьте через Reply на уведомление или пересланное сообщение обращения.");
+
+  const sent = await telegram(env, "copyMessage", { chat_id: r.user_id, from_chat_id: m.chat.id, message_id: m.message_id });
+  await env.DB.prepare(`INSERT INTO messages (conversation_id, sender_type, telegram_message_id, content_type, text_content, file_id)
+    VALUES (?, 'admin', ?, ?, ?, ?)`)
+    .bind(r.conversation_id, sent.message_id, contentType(m), m.text || m.caption || null, fileId(m)).run();
+  await send(env, m.chat.id, "✅ Ответ отправлен пользователю (обращение #" + r.conversation_id + ").");
+}
+
+async function openConversation(env, userId) {
+  const row = await env.DB.prepare("SELECT id FROM conversations WHERE user_id=? AND status='open' ORDER BY id DESC LIMIT 1").bind(userId).first();
+  if (row) return row;
+  const created = await env.DB.prepare("INSERT INTO conversations (user_id) VALUES (?)").bind(userId).run();
+  return { id: created.meta.last_row_id };
+}
+async function route(env, adminMessageId, userId, conversationId, originalMessageId) {
+  await env.DB.prepare(`INSERT OR REPLACE INTO message_routes (admin_chat_id, admin_message_id, user_id, conversation_id, original_message_id)
+    VALUES (?, ?, ?, ?, ?)`).bind(String(env.ADMIN_CHAT_ID), adminMessageId, userId, conversationId, originalMessageId).run();
+}
+function contentType(m) {
+  for (const k of ["photo","video","document","voice","audio","animation","video_note","sticker","location"]) if (m[k]) return k;
+  return m.text ? "text" : "other";
+}
+function fileId(m) {
+  if (m.photo?.length) return m.photo.at(-1).file_id;
+  for (const k of ["video","document","voice","audio","animation","video_note"]) if (m[k]?.file_id) return m[k].file_id;
+  return null;
+}
+async function telegram(env, method, payload) {
+  const res = await fetch(API + "/bot" + env.TELEGRAM_BOT_TOKEN + "/" + method, {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload)
+  });
+  const data = await res.json();
+  if (!res.ok || !data.ok) throw new Error("Telegram " + method + " failed: " + (data.description || res.status));
+  return data.result;
+}
+function send(env, chatId, text) { return telegram(env, "sendMessage", { chat_id: chatId, text }); }
+function json(value, status=200) { return new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json; charset=utf-8" } }); }
