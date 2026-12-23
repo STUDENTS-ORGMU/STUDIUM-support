@@ -5,7 +5,7 @@ compatibility_date = "2026-12-24"
 [[d1_databases]]
 binding = "DB"
 database_name = "studium-support-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "3d6bf168-6a8c-4644-83ba-d51d0b11056b"
 
 [vars]
 BOT_USERNAME = "studiumsupport_bot"
