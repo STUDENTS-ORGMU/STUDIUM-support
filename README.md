@@ -46,7 +46,7 @@ curl -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \\
 ```
 
 Check the Worker health endpoint at `https://<WORKER_NAME>.<SUBDOMAIN>.workers.dev/health`. It only confirms that the Worker is running; it does not test Telegram authentication or D1 connectivity.
-
+s
 ## Use
 Users send text or media to @studiumsupport_bot. The Worker creates/reuses an open conversation, logs the message metadata, and sends an admin notification plus the original message to the configured admin chat. Reply to either message to send a response to that user.
 
