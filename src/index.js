@@ -1,13 +1,37 @@
 const API = "https://api.telegram.org";
+const WEBHOOK_SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token";
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.pathname === "/health") return json({ ok: true, service: "studium-support-bot" });
-    if (url.pathname !== "/telegram/webhook" || request.method !== "POST") return new Response("Not found", { status: 404 });
+    const expectedSecret = normalizeSecret(env.TELEGRAM_WEBHOOK_SECRET);
+    const providedSecret = normalizeSecret(request.headers.get(WEBHOOK_SECRET_HEADER));
 
-    const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token");
-    if (!env.TELEGRAM_WEBHOOK_SECRET || secret !== env.TELEGRAM_WEBHOOK_SECRET) return new Response("Unauthorized", { status: 401 });
+    // Public, non-sensitive diagnostic: confirms whether Production has the secret
+    // and whether the supplied Telegram header matches, without revealing either value.
+    if (url.pathname === "/health") {
+      return json({
+        ok: true,
+        service: "studium-support-bot",
+        webhookSecretConfigured: Boolean(expectedSecret),
+        authHeaderPresent: Boolean(providedSecret),
+        authMatches: Boolean(expectedSecret && providedSecret && providedSecret === expectedSecret)
+      });
+    }
+
+    if (url.pathname !== "/telegram/webhook" || request.method !== "POST") {
+      return new Response("Not found", { status: 404 });
+    }
+
+    if (!expectedSecret || !providedSecret || providedSecret !== expectedSecret) {
+      console.warn("Webhook authentication rejected", {
+        secretConfigured: Boolean(expectedSecret),
+        authHeaderPresent: Boolean(providedSecret),
+        configuredSecretLength: expectedSecret.length,
+        receivedHeaderLength: providedSecret.length
+      });
+      return new Response("Unauthorized", { status: 401 });
+    }
 
     let update;
     try {
@@ -26,6 +50,10 @@ export default {
     }
   }
 };
+
+function normalizeSecret(value) {
+  return typeof value === "string" ? value.trim() : "";
+}
 
 async function handleMessage(m, env) {
   if (!m.chat?.id || !m.from) return;
@@ -70,7 +98,7 @@ async function handleAdmin(m, env) {
   if (!m.reply_to_message) return;
   const r = await env.DB.prepare("SELECT user_id, conversation_id FROM message_routes WHERE admin_chat_id=? AND admin_message_id=?")
     .bind(String(m.chat.id), m.reply_to_message.message_id).first();
-  if (!r) return send(env, m.chat.id, "Не нашёл адресата. Ответьте через Reply на уведомление или пересланное сообщение обращения.");
+  if (!r) return send(env, m.chat.id, "Не нашёл адресата. Ответьте через Reply на уведомлении или пересланном сообщении обращения.");
 
   const sent = await telegram(env, "copyMessage", { chat_id: r.user_id, from_chat_id: m.chat.id, message_id: m.message_id });
   await env.DB.prepare(`INSERT INTO messages (conversation_id, sender_type, telegram_message_id, content_type, text_content, file_id)
