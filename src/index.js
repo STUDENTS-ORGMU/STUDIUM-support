@@ -70,7 +70,7 @@ async function handleUser(m, env) {
     .bind(u.id, u.username || null, u.first_name || null, u.last_name || null).run();
 
   if (m.text === "/start") {
-    return send(env, m.chat.id, "Здравствуйте! Это служба обратной связи STUDIUM.\\n\\nОтправьте описание проблемы, скриншот, фото, видео или документ. Мы получим обращение и ответим вам здесь.");
+    return send(env, m.chat.id, "Здравствуйте! Это служба обратной связи STUDIUM. Отправьте описание проблемы или скриншот бага. После вашего обращения администрация ответит вам как можно скорее.");
   }
 
   const conv = await openConversation(env, u.id);
