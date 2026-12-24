@@ -70,7 +70,7 @@ async function handleUser(m, env) {
     .bind(u.id, u.username || null, u.first_name || null, u.last_name || null).run();
 
   if (m.text === "/start") {
-    return send(env, m.chat.id, "Здравствуйте! Это служба обратной связи STUDIUM. Отправьте описание проблемы или скриншот бага. После вашего обращения администрация ответит вам как можно скорее.");
+    return send(env, m.chat.id, "Здравствуйте! Это поддержка STUDIUM. Отправьте описание проблемы или скриншот бага. После вашего обращения администрация ответит вам как можно скорее.");
   }
 
   const conv = await openConversation(env, u.id);
@@ -88,7 +88,7 @@ async function handleUser(m, env) {
   await route(env, notice.message_id, u.id, conv.id, m.message_id);
   const forwarded = await telegram(env, "forwardMessage", { chat_id: env.ADMIN_CHAT_ID, from_chat_id: m.chat.id, message_id: m.message_id });
   await route(env, forwarded.message_id, u.id, conv.id, m.message_id);
-  await send(env, m.chat.id, "✅ Ваше обращение #" + conv.id + " отправлено. Мы ответим вам здесь.");
+  await send(env, m.chat.id, "✅ Ваше обращение отправлено. ожидайте ответа");
 }
 
 async function handleAdmin(m, env) {
