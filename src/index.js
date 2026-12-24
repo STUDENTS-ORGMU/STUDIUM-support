@@ -10,10 +10,20 @@ export default {
     if (!env.TELEGRAM_WEBHOOK_SECRET || secret !== env.TELEGRAM_WEBHOOK_SECRET) return new Response("Unauthorized", { status: 401 });
 
     let update;
-    try { update = await request.json(); } catch { return new Response("Invalid JSON", { status: 400 }); }
-    try { if (update.message) await handleMessage(update.message, env); }
-    catch (error) { console.error("Update handling failed:", error?.stack || error); }
-    return json({ ok: true });
+    try {
+      update = await request.json();
+    } catch {
+      return new Response("Invalid JSON", { status: 400 });
+    }
+
+    try {
+      if (update.message) await handleMessage(update.message, env);
+      return json({ ok: true });
+    } catch (error) {
+      console.error("Update handling failed:", error?.stack || error);
+      // A non-2xx response lets Telegram retry the update instead of silently losing it.
+      return json({ ok: false, error: "Update handling failed" }, 500);
+    }
   }
 };
 
@@ -32,7 +42,7 @@ async function handleUser(m, env) {
     .bind(u.id, u.username || null, u.first_name || null, u.last_name || null).run();
 
   if (m.text === "/start") {
-    return send(env, m.chat.id, "Здравствуйте! Это служба обратной связи STUDIUM.\n\nОтправьте описание проблемы, скриншот, фото, видео или документ. Мы получим обращение и ответим вам здесь.");
+    return send(env, m.chat.id, "Здравствуйте! Это служба обратной связи STUDIUM.\\n\\nОтправьте описание проблемы, скриншот, фото, видео или документ. Мы получим обращение и ответим вам здесь.");
   }
 
   const conv = await openConversation(env, u.id);
@@ -44,7 +54,7 @@ async function handleUser(m, env) {
   const name = [u.first_name, u.last_name].filter(Boolean).join(" ") || "Без имени";
   const caption = ["🆕 Новое обращение STUDIUM", "Обращение #" + conv.id,
     "От: " + name + (u.username ? " (@" + u.username + ")" : ""),
-    "Telegram ID: " + u.id, "Тип: " + type, m.text || m.caption || ""].filter(Boolean).join("\n");
+    "Telegram ID: " + u.id, "Тип: " + type, m.text || m.caption || ""].filter(Boolean).join("\\n");
 
   const notice = await send(env, env.ADMIN_CHAT_ID, caption);
   await route(env, notice.message_id, u.id, conv.id, m.message_id);
