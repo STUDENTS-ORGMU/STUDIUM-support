@@ -1,9 +1,16 @@
 const API = "https://api.telegram.org";
 const WEBHOOK_SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token";
+const VK_GROUP_ID = 244511504;
+const VK_CONFIRMATION_CODE = "b975dbb5";
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+
+    if (url.pathname === "/vk/callback" && request.method === "POST") {
+      return handleVkConfirmation(request);
+    }
+
     const expectedSecret = normalizeSecret(env.TELEGRAM_WEBHOOK_SECRET);
     const providedSecret = normalizeSecret(request.headers.get(WEBHOOK_SECRET_HEADER));
 
@@ -53,6 +60,32 @@ export default {
 
 function normalizeSecret(value) {
   return typeof value === "string" ? value.trim() : "";
+}
+
+
+async function handleVkConfirmation(request) {
+  let event;
+  try {
+    event = await request.json();
+  } catch {
+    return new Response("Invalid JSON", { status: 400 });
+  }
+
+  if (event.type === "confirmation") {
+    if (Number(event.group_id) !== VK_GROUP_ID) {
+      return new Response("Forbidden", { status: 403 });
+    }
+    return new Response(VK_CONFIRMATION_CODE, {
+      status: 200,
+      headers: { "content-type": "text/plain; charset=utf-8" }
+    });
+  }
+
+  // Message processing will be enabled after VK credentials and admin routing are configured.
+  return new Response("ok", {
+    status: 200,
+    headers: { "content-type": "text/plain; charset=utf-8" }
+  });
 }
 
 async function handleMessage(m, env) {
