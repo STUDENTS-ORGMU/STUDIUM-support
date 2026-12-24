@@ -80,9 +80,28 @@ async function handleUser(m, env) {
     .bind(conv.id, m.message_id, type, m.text || m.caption || null, fileId(m)).run();
 
   const name = [u.first_name, u.last_name].filter(Boolean).join(" ") || "Без имени";
-  const caption = ["🆕 Новое обращение STUDIUM", "Обращение #" + conv.id,
+  const typeLabels = {
+    text: "текст",
+    photo: "фото",
+    video: "видео",
+    document: "документ",
+    voice: "голосовое сообщение",
+    audio: "аудио",
+    animation: "анимация",
+    video_note: "видеосообщение",
+    sticker: "стикер",
+    location: "геопозиция",
+    other: "сообщение"
+  };
+  const description = m.text || m.caption || "";
+  const caption = [
+    "🆕 Новое обращение STUDIUM",
+    "Обращение #" + conv.id,
     "От: " + name + (u.username ? " (@" + u.username + ")" : ""),
-    "Telegram ID: " + u.id, "Тип: " + type, m.text || m.caption || ""].filter(Boolean).join("\\n");
+    "Telegram ID: " + u.id,
+    "Тип: " + (typeLabels[type] || type),
+    description ? "Описание: " + description : ""
+  ].filter(Boolean).join("\n");
 
   const notice = await send(env, env.ADMIN_CHAT_ID, caption);
   await route(env, notice.message_id, u.id, conv.id, m.message_id);
