@@ -88,7 +88,7 @@ async function handleUser(m, env) {
   await route(env, notice.message_id, u.id, conv.id, m.message_id);
   const forwarded = await telegram(env, "forwardMessage", { chat_id: env.ADMIN_CHAT_ID, from_chat_id: m.chat.id, message_id: m.message_id });
   await route(env, forwarded.message_id, u.id, conv.id, m.message_id);
-  await send(env, m.chat.id, "✅ Ваше обращение отправлено. ожидайте ответа");
+  await send(env, m.chat.id, "✅ Ваше обращение отправлено, ожидайте ответа.");
 }
 
 async function handleAdmin(m, env) {
