@@ -1,3 +1,4 @@
-TELEGRAM_BOT_TOKEN=9127705975:AAHPBJXP-XgNI1nry_8pYp41qk4N9meSI5k
-TELEGRAM_WEBHOOK_SECRET=12345678910
-ADMIN_CHAT_ID=7639730345
+# Copy to .dev.vars for local development. Never put real values in Git.
+TELEGRAM_BOT_TOKEN=replace_with_bot_token
+TELEGRAM_WEBHOOK_SECRET=replace_with_random_secret
+ADMIN_CHAT_ID=replace_with_numeric_chat_id
