@@ -1,21 +1,9 @@
 const API = "https://api.telegram.org";
 const WEBHOOK_SECRET_HEADER = "X-Telegram-Bot-Api-Secret-Token";
-const VK_BRIDGE_URL = "https://studium-vk-support-bot.d3mon228.workers.dev/telegram/reply";
-const VK_NOTIFY_HEADER = "X-VK-Bridge-Secret";
-const VK_GROUP_ID = 244511504;
-const VK_CONFIRMATION_CODE = "b975dbb5";
 
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-
-    if (url.pathname === "/internal/vk-notify" && request.method === "POST") {
-      return handleVkNotify(request, env);
-    }
-
-    if (url.pathname === "/vk/callback" && request.method === "POST") {
-      return handleVkConfirmation(request);
-    }
 
     const expectedSecret = normalizeSecret(env.TELEGRAM_WEBHOOK_SECRET);
     const providedSecret = normalizeSecret(request.headers.get(WEBHOOK_SECRET_HEADER));
@@ -68,109 +56,6 @@ function normalizeSecret(value) {
   return typeof value === "string" ? value.trim() : "";
 }
 
-
-async function handleVkNotify(request, env) {
-  const providedSecret = request.headers.get(VK_NOTIFY_HEADER) || "";
-  if (!env.VK_BRIDGE_SECRET || providedSecret !== env.VK_BRIDGE_SECRET) {
-    return new Response("Unauthorized", { status: 401 });
-  }
-
-  let payload;
-  try {
-    payload = await request.json();
-  } catch {
-    return json({ ok: false, error: "Invalid JSON" }, 400);
-  }
-
-  if (String(payload.chat_id) !== String(env.ADMIN_CHAT_ID)) {
-    return json({ ok: false, error: "Invalid destination" }, 403);
-  }
-
-  try {
-    const notice = await send(env, env.ADMIN_CHAT_ID, String(payload.text || "Новое обращение STUDIUM"));
-    const messageIds = [notice.message_id];
-
-    const photoUrls = Array.isArray(payload.photo_urls) ? payload.photo_urls.slice(0, 5) : [];
-    for (const photoUrl of photoUrls) {
-      if (typeof photoUrl !== "string" || !/^https:\/\//i.test(photoUrl)) continue;
-      try {
-        const photo = await telegram(env, "sendPhoto", {
-          chat_id: env.ADMIN_CHAT_ID,
-          photo: photoUrl,
-          caption: "Вложение из обращения VK"
-        });
-        messageIds.push(photo.message_id);
-      } catch (error) {
-        console.warn("Could not send VK photo to Telegram:", error?.message || error);
-      }
-    }
-
-    return json({ ok: true, message_ids: messageIds });
-  } catch (error) {
-    console.error("VK notification delivery failed:", error?.stack || error);
-    return json({ ok: false, error: "Telegram notification failed" }, 502);
-  }
-}
-
-async function forwardVkReply(message, env) {
-  const replyText = String(message.text || message.caption || "").trim();
-  if (!replyText) {
-    return send(env, message.chat.id, "Пока отвечай на обращения VK текстовым сообщением через Reply.");
-  }
-
-  if (!env.VK_BRIDGE_SECRET) {
-    return send(env, message.chat.id, "Связь с VK пока не настроена: отсутствует секрет моста.");
-  }
-
-  try {
-    const response = await fetch(VK_BRIDGE_URL, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        [VK_NOTIFY_HEADER]: env.VK_BRIDGE_SECRET
-      },
-      body: JSON.stringify({
-        admin_chat_id: message.chat.id,
-        reply_to_message_id: message.reply_to_message.message_id,
-        text: replyText
-      })
-    });
-    const result = await response.json();
-    if (!response.ok || !result.ok) {
-      console.error("VK reply bridge failed:", result);
-      return send(env, message.chat.id, "Не удалось отправить ответ в VK. Проверь уведомление и попробуй ещё раз.");
-    }
-    return send(env, message.chat.id, "✅ Ответ отправлен пользователю VK.");
-  } catch (error) {
-    console.error("VK reply bridge request failed:", error?.stack || error);
-    return send(env, message.chat.id, "Не удалось связаться с VK. Попробуй ещё раз позже.");
-  }
-}
-
-async function handleVkConfirmation(request) {
-  let event;
-  try {
-    event = await request.json();
-  } catch {
-    return new Response("Invalid JSON", { status: 400 });
-  }
-
-  if (event.type === "confirmation") {
-    if (Number(event.group_id) !== VK_GROUP_ID) {
-      return new Response("Forbidden", { status: 403 });
-    }
-    return new Response(VK_CONFIRMATION_CODE, {
-      status: 200,
-      headers: { "content-type": "text/plain; charset=utf-8" }
-    });
-  }
-
-  // Message processing will be enabled after VK credentials and admin routing are configured.
-  return new Response("ok", {
-    status: 200,
-    headers: { "content-type": "text/plain; charset=utf-8" }
-  });
-}
 
 async function handleMessage(m, env) {
   if (!m.chat?.id || !m.from) return;
@@ -234,7 +119,7 @@ async function handleAdmin(m, env) {
   if (!m.reply_to_message) return;
   const r = await env.DB.prepare("SELECT user_id, conversation_id FROM message_routes WHERE admin_chat_id=? AND admin_message_id=?")
     .bind(String(m.chat.id), m.reply_to_message.message_id).first();
-  if (!r) return forwardVkReply(m, env);
+  if (!r) return send(env, m.chat.id, "Не нашёл адресата. Ответьте через Reply на уведомлении или пересланном сообщении обращения.");
 
   const sent = await telegram(env, "copyMessage", { chat_id: r.user_id, from_chat_id: m.chat.id, message_id: m.message_id });
   await env.DB.prepare(`INSERT INTO messages (conversation_id, sender_type, telegram_message_id, content_type, text_content, file_id)
